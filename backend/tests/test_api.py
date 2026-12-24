@@ -100,6 +100,12 @@ def test_health_endpoint():
     assert body["database"]["status"] == "connected"
     assert "ai" in body
 
+    r_db = client.get("/api/db-health")
+    assert r_db.status_code == 200
+    db_body = r_db.json()
+    assert db_body["status"] == "connected"
+    assert db_body["select_1"] == 1
+
 
 def test_full_user_journey_and_isolation():
     # 1. Register & login User A

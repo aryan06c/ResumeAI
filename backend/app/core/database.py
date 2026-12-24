@@ -6,6 +6,7 @@ from typing import Any, Dict, Generator
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import QueuePool
 
@@ -62,16 +63,20 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, futu
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency providing a scoped SQLAlchemy session."""
+    """FastAPI dependency providing a scoped SQLAlchemy session with safe rollback."""
     db = SessionLocal()
     try:
         yield db
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("Database session error: %s", type(exc).__name__)
+        raise
     finally:
         db.close()
 
 
 def init_db() -> None:
-    """Create tables if they do not exist (safe, non-destructive)."""
+    """Create tables if they do not exist (for isolated local SQLite tests only; use Alembic for Neon)."""
     from app.models import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
@@ -82,7 +87,7 @@ def check_database_health() -> Dict[str, Any]:
     settings = get_settings()
     try:
         with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
+            select_one = conn.execute(text("SELECT 1")).scalar()
             version_row = None
             db_name = None
             if settings.database_backend_kind != "sqlite-fallback":
@@ -95,7 +100,8 @@ def check_database_health() -> Dict[str, Any]:
             "status": "connected",
             "backend": settings.database_backend_kind,
             "database": db_name,
-            "version": str(version_row)[:120] if version_row else None,
+            "select_1": select_one,
+            "version": str(version_row)[:200] if version_row else None,
         }
     except Exception as exc:
         logger.error("Database health check failed: %s", type(exc).__name__)

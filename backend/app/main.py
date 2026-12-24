@@ -6,10 +6,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api import analysis, applications, auth, dashboard, generated, jobs, resumes
 from app.core.config import get_settings
-from app.core.database import check_database_health, init_db
+from app.core.database import check_database_health
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 logger = logging.getLogger("resumeai.main")
@@ -18,11 +19,18 @@ logger = logging.getLogger("resumeai.main")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
-    logger.info("Starting %s (%s) [db=%s, ai_configured=%s]", settings.APP_NAME, settings.APP_ENV, settings.database_backend_kind, settings.ai_configured)
-    try:
-        init_db()
-    except Exception as exc:
-        logger.warning("Database initialization skipped/failed at startup: %s", type(exc).__name__)
+    logger.info(
+        "Starting %s (%s) [db=%s, ai_configured=%s]",
+        settings.APP_NAME,
+        settings.APP_ENV,
+        settings.database_backend_kind,
+        settings.ai_configured,
+    )
+    db_status = check_database_health()
+    if db_status.get("status") == "connected":
+        logger.info("Database connected: %s (%s)", db_status.get("backend"), db_status.get("database"))
+    else:
+        logger.warning("Database connectivity check failed at startup: %s", db_status.get("error"))
     yield
 
 
@@ -62,6 +70,13 @@ def health_check() -> dict:
             "mode": "gemini-ai" if settings.ai_configured else "deterministic-local",
         },
     }
+
+
+@app.get("/api/db-health")
+def db_health_check() -> JSONResponse:
+    db_status = check_database_health()
+    code = 200 if db_status.get("status") == "connected" else 503
+    return JSONResponse(status_code=code, content=db_status)
 
 
 app.include_router(auth.router, prefix="/api")
